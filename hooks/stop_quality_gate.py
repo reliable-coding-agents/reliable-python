@@ -4,15 +4,24 @@
 Claude Code and Codex share the Stop hook decision shape used here. The hook
 fails open on infrastructure errors and allows a second stop to prevent an
 infinite continuation loop.
+
+Each finding blocks at most once per session. The gate remembers, under the
+plugin data directory, a hash of every finding it has presented, so an
+unchanged uncommitted diff does not re-block every later turn. A new or
+changed finding still blocks. Without a session id or a writable data
+directory the gate blocks on every stop, as before.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pathlib
 import subprocess
 import sys
+import time
+from itertools import islice
 from typing import Any, Sequence
 
 
@@ -25,13 +34,24 @@ DEFAULT_DOCSTRING_STYLE = "numpy"
 DOCSTYLE_ENV_VAR = "RELIABLE_PYTHON_DOCSTYLE"
 NON_GIT_ERROR = "quality audit: --git-diff requires a Git working tree"
 ADVISORY_CODE_PREFIXES = ("SOLID",)
+DATA_DIR_ENV_VARS = ("CLAUDE_PLUGIN_DATA", "PLUGIN_DATA")
+STATE_DIR_NAME = "stop-gate"
+STATE_VERSION = 1
+MAX_REMEMBERED_FINDINGS = 20_000
+MAX_FINGERPRINTED_FINDINGS = 10_000
+MAX_SOURCE_BYTES = 4_000_000
+MAX_STATE_FILES_SCANNED = 500
+STATE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 
 
 # quality: ignore[POT05] - module checks JSON, enum, process, timeout, and payload boundaries
 def _read_input() -> dict[str, Any]:
+    # Hosts send UTF-8. sys.stdin would decode with the locale code page on
+    # Windows and garble a non-ASCII cwd, so decode the raw bytes explicitly.
+    raw_stdin = sys.stdin.buffer
     try:
-        value = json.load(sys.stdin)
-    except (json.JSONDecodeError, OSError):
+        value = json.loads(raw_stdin.read().decode("utf-8-sig"))
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -105,6 +125,101 @@ def _run_audit(
     return (payload, None) if isinstance(payload, dict) else (None, "auditor returned a non-object")
 
 
+def _state_path(hook_input: dict[str, Any]) -> pathlib.Path | None:
+    session = hook_input.get("session_id")
+    if not isinstance(session, str) or not session:
+        return None
+    roots = [os.environ.get(name, "") for name in DATA_DIR_ENV_VARS]
+    root = next((value for value in roots if value), "")
+    if not root:
+        return None
+    # Hash the id so the state file name reveals nothing about the session.
+    digest = hashlib.sha256(session.encode("utf-8")).hexdigest()[:32]
+    return pathlib.Path(root) / STATE_DIR_NAME / f"{digest}.json"
+
+
+def _load_seen(state: pathlib.Path | None) -> set[str]:
+    if state is None:
+        return set()
+    try:
+        stored = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(stored, dict) or stored.get("version") != STATE_VERSION:
+        return set()
+    seen = stored.get("seen", [])
+    if not isinstance(seen, list):
+        return set()
+    return {item for item in seen[:MAX_REMEMBERED_FINDINGS] if isinstance(item, str)}
+
+
+def _prune_stale_states(directory: pathlib.Path) -> None:
+    cutoff = time.time() - STATE_MAX_AGE_SECONDS
+    try:
+        candidates = list(islice(directory.glob("*.json"), MAX_STATE_FILES_SCANNED))
+    except OSError:
+        return
+    # quality: ignore[POT02] - candidates is capped at MAX_STATE_FILES_SCANNED above
+    for candidate in candidates:
+        try:
+            if candidate.stat().st_mtime < cutoff:
+                candidate.unlink()
+        except OSError:
+            continue
+
+
+def _save_seen(state: pathlib.Path | None, seen: set[str]) -> None:
+    if state is None:
+        return
+    kept = sorted(seen)[:MAX_REMEMBERED_FINDINGS]
+    body = json.dumps({"version": STATE_VERSION, "seen": kept})
+    temporary = state.with_suffix(f".{os.getpid()}.tmp")
+    try:
+        state.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(body, encoding="utf-8")
+        os.replace(temporary, state)
+    except OSError:
+        return
+    _prune_stale_states(state.parent)
+
+
+def _source_line(path: str, line: object, cache: dict[str, list[str]]) -> str:
+    if path not in cache:
+        try:
+            source = pathlib.Path(path)
+            too_large = source.stat().st_size > MAX_SOURCE_BYTES
+            text = "" if too_large else source.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        cache[path] = text.splitlines()
+    lines = cache[path]
+    index = line - 1 if isinstance(line, int) else -1
+    return lines[index].strip() if 0 <= index < len(lines) else ""
+
+
+def _fingerprints(findings: list[dict[str, Any]]) -> list[str]:
+    """Identify findings by content rather than line number.
+
+    The identity is the path, rule, message, and the text of the anchoring
+    line, plus an ordinal among identical identities, so moving unchanged code
+    keeps its identity while editing the line or duplicating it creates a new
+    one. Only hashes are stored, never source text or paths.
+    """
+    cache: dict[str, list[str]] = {}
+    occurrences: dict[str, int] = {}
+    result = []
+    # quality: ignore[POT02] - findings are capped at MAX_FINGERPRINTED_FINDINGS
+    for finding in findings[:MAX_FINGERPRINTED_FINDINGS]:
+        path = str(finding.get("path", ""))
+        text = _source_line(path, finding.get("line"), cache)
+        parts = (path, str(finding.get("code", "")), str(finding.get("message", "")), text)
+        identity = "\0".join(parts)
+        ordinal = occurrences.get(identity, 0)
+        occurrences[identity] = ordinal + 1
+        result.append(hashlib.sha256(f"{identity}\0{ordinal}".encode("utf-8")).hexdigest())
+    return result
+
+
 def _selected_findings(payload: dict[str, Any], gate_level: str) -> list[dict[str, Any]]:
     raw = payload.get("findings", [])
     findings = [item for item in raw if isinstance(item, dict)]
@@ -118,7 +233,7 @@ def _selected_findings(payload: dict[str, Any], gate_level: str) -> list[dict[st
     return blocking
 
 
-def _reason(findings: list[dict[str, Any]]) -> str:
+def _reason(findings: list[dict[str, Any]], already_reported: int = 0) -> str:
     lines = [
         "The Reliable Python gate found changed Python that needs another pass.",
         "Fix confirmed findings, or add a narrow "
@@ -136,7 +251,12 @@ def _reason(findings: list[dict[str, Any]]) -> str:
     remainder = len(findings) - MAX_REPORTED_FINDINGS
     if remainder > 0:
         lines.append(f"- ... and {remainder} more finding(s)")
-    lines.append(f"Run: python3 {AUDITOR} --git-diff")
+    if already_reported > 0:
+        lines.append(
+            f"({already_reported} finding(s) already reported earlier in this "
+            "session are not repeated.)"
+        )
+    lines.append(f'Run: "{sys.executable}" "{AUDITOR}" --git-diff')
     return "\n".join(lines)
 
 
@@ -178,16 +298,31 @@ def main() -> int:
     findings = _selected_findings(payload, gate_level)
     if not findings:
         return _emit(_with_notice({}, notice))
-    reason = _reason(findings)
+    return _emit(_with_notice(_decide(hook_input, findings), notice))
+
+
+def _decide(hook_input: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
     if hook_input.get("stop_hook_active"):
-        exhausted = {
+        # A systemMessage reaches the user, not the model, so nothing shown
+        # here counts as reported: a finding new on this stop blocks later.
+        return {
             "systemMessage": (
                 "Reliable-code findings remain after one continuation; "
-                "allowing the turn to stop to avoid a hook loop.\n" + reason
+                "allowing the turn to stop to avoid a hook loop.\n" + _reason(findings)
             )
         }
-        return _emit(_with_notice(exhausted, notice))
-    return _emit(_with_notice({"decision": "block", "reason": reason}, notice))
+    state = _state_path(hook_input)
+    seen = _load_seen(state)
+    fingerprints = _fingerprints(findings)
+    unseen = [(item, mark) for item, mark in zip(findings, fingerprints) if mark not in seen]
+    fresh = [item for item, _ in unseen] + findings[len(fingerprints):]
+    if not fresh:
+        return {}
+    # Only the findings listed in the block reason count as reported; the
+    # ones summarized as "... more" block again on a later turn.
+    listed = {mark for _, mark in unseen[:MAX_REPORTED_FINDINGS]}
+    _save_seen(state, seen | listed)
+    return {"decision": "block", "reason": _reason(fresh, len(findings) - len(fresh))}
 
 
 if __name__ == "__main__":

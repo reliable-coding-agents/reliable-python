@@ -58,7 +58,7 @@ Use `/reload-plugins` after changing a directly loaded development plugin.
 
 ## Architecture
 
-Three layers, each with a different failure mode to respect.
+Five layers, each with a different failure mode to respect.
 
 **1. Session injection (`hooks/session_start.py`).** Reads
 `skills/using-power-of-ten/SKILL.md` verbatim and emits it as
@@ -104,6 +104,33 @@ blocking findings remain. `SOLID*` findings are advisory and filtered from
 this decision. The hook allows the second stop unconditionally when
 `stop_hook_active` is set — without that the hook would loop forever. Like the
 other hook, it fails open on infrastructure errors.
+
+It also remembers, per session, a hash of every finding it has shown the model
+(`$CLAUDE_PLUGIN_DATA/stop-gate/<sha256(session_id)>.json`) and blocks only on
+findings not seen before, so an unchanged uncommitted diff does not re-block
+each new turn. Identity is path + code + message + anchoring line text + an
+ordinal, never the line number, so moving code keeps it and editing creates a
+new one. Only findings listed in a block reason count as shown: the
+continuation stop's systemMessage reaches the user, not the model, and findings
+summarized as "... more" are not shown either. Only hashes are stored. No `session_id` or no writable data dir means
+the old block-every-stop behavior.
+
+**5. Launchers (`hooks/run-hook.sh`, `hooks/run-hook.ps1`).** Hosts start
+hooks through a shell, and a bare `python3` is not portable: on Windows it is
+usually the Microsoft Store placeholder (exit 9009), which made every turn show
+a failed hook. `hooks.json` therefore names a launcher, never an interpreter:
+`command` runs `run-hook.sh` under `sh` (Claude Code everywhere, including Git
+Bash on Windows; Codex on macOS/Linux), and `commandWindows` runs
+`run-hook.ps1` (Codex on Windows; Claude Code ignores the field). Both probe
+the same candidates in the same order and must stay in step — `test_hook_launcher.py`
+runs the real `hooks.json` strings under each host's launch style against a
+sealed `PATH` of fake interpreters. Constraints:
+
+- `run-hook.sh` uses shell builtins only and must stay LF (`.gitattributes`).
+- `run-hook.ps1` must run on Windows PowerShell 5.1 (no `&&`, `||`, `?:`) and
+  copies stdin/stdout as raw bytes; never pipe the payload through PowerShell.
+- A new hook script must be added to both launchers' allowlists.
+- Hooks read stdin as UTF-8 bytes (`sys.stdin.buffer`), never via the locale.
 
 ## Rule code namespaces
 

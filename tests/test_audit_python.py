@@ -250,9 +250,11 @@ def new():
     eval("1")
 """
         findings = AUDITOR.analyze_source(source, pathlib.Path("/tmp/example.py"))
+        # The filter resolves finding paths, so the key must be resolved too:
+        # on Windows "/tmp/example.py" resolves to a drive-qualified path.
         filtered = AUDITOR.filter_changed_findings(
             findings,
-            {pathlib.Path("/tmp/example.py"): ((6, 7),)},
+            {pathlib.Path("/tmp/example.py").resolve(): ((6, 7),)},
         )
         self.assertIn("POT08", {item.code for item in filtered})
         self.assertNotIn("POT02", {item.code for item in filtered})
@@ -267,7 +269,7 @@ def new():
         )
         infrastructure = AUDITOR.filter_changed_findings(
             [io_error],
-            {pathlib.Path("/tmp/example.py"): ()},
+            {pathlib.Path("/tmp/example.py").resolve(): ()},
         )
         self.assertEqual(infrastructure, [io_error])
 
@@ -1148,6 +1150,31 @@ class ReadOnlyWriter(Writer):
             )
             payload = self._run_stop_hook(hook_input, {})
         self.assertEqual(payload, {})
+
+    def test_stop_hook_decodes_the_host_payload_as_utf8(self) -> None:
+        # Hosts send UTF-8 JSON. Decoding stdin with the Windows locale code
+        # page garbled a non-ASCII cwd into a nonexistent directory, and the
+        # gate reported "skipped" after every turn instead of auditing.
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory) / "작업 공간"
+            root.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / "모듈.py").write_text("value = eval('1')\n", encoding="utf-8")
+            hook_input = json.dumps(
+                {"cwd": str(root), "stop_hook_active": False}, ensure_ascii=False
+            ).encode("utf-8")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "hooks" / "stop_quality_gate.py")],
+                input=hook_input,
+                check=True,
+                capture_output=True,
+                env={key: value for key, value in os.environ.items()
+                     if key not in {"PYTHONIOENCODING", "PYTHONUTF8"}},
+            )
+        decision = json.loads(result.stdout.decode("ascii"))
+        self.assertEqual(decision.get("decision"), "block", decision)
+        self.assertIn("POT08", decision["reason"])
+        self.assertIn("모듈.py", decision["reason"])
 
     def _run_stop_hook(self, hook_input: str, environment: dict[str, str]) -> dict:
         result = subprocess.run(
