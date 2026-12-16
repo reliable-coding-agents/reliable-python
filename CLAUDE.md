@@ -105,12 +105,14 @@ this decision. The hook allows the second stop unconditionally when
 `stop_hook_active` is set — without that the hook would loop forever. Like the
 other hook, it fails open on infrastructure errors.
 
-It also remembers, per session, a hash of every finding it has presented
+It also remembers, per session, a hash of every finding it has shown the model
 (`$CLAUDE_PLUGIN_DATA/stop-gate/<sha256(session_id)>.json`) and blocks only on
 findings not seen before, so an unchanged uncommitted diff does not re-block
 each new turn. Identity is path + code + message + anchoring line text + an
 ordinal, never the line number, so moving code keeps it and editing creates a
-new one. Only hashes are stored. No `session_id` or no writable data dir means
+new one. Only findings listed in a block reason count as shown: the
+continuation stop's systemMessage reaches the user, not the model, and findings
+summarized as "... more" are not shown either. Only hashes are stored. No `session_id` or no writable data dir means
 the old block-every-stop behavior.
 
 **5. Launchers (`hooks/run-hook.sh`, `hooks/run-hook.ps1`).** Hosts start

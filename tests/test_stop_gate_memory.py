@@ -98,6 +98,27 @@ class StopGateMemoryTests(unittest.TestCase):
         self.assertNotIn("POT08", decision["reason"])
         self.assertIn("already reported", decision["reason"])
 
+    def test_a_finding_first_seen_on_the_continuation_still_blocks_later(self) -> None:
+        # The continuation stop only shows the user a systemMessage, so a
+        # finding introduced during that pass has not reached the model yet.
+        self._write(UNSAFE_LINE)
+        self._stop()
+        self._write(UNSAFE_LINE + "\ndef helper(items=[]):\n    return items\n")
+        self.assertNotIn("decision", self._stop(active=True))
+        decision = self._stop()
+        self.assertEqual(decision["decision"], "block")
+        self.assertIn("POT06", decision["reason"])
+
+    def test_findings_beyond_the_listed_cap_block_on_a_later_turn(self) -> None:
+        body = "".join(f"value_{index} = eval('{index}')\n" for index in range(15))
+        self._write(body)
+        first = self._stop()["reason"]
+        self.assertIn("more finding(s)", first)
+        self._stop(active=True)
+        second = self._stop()
+        self.assertEqual(second.get("decision"), "block")
+        self.assertNotIn("value_0 = ", second["reason"])
+
     def test_a_changed_line_counts_as_a_new_finding(self) -> None:
         self._write(UNSAFE_LINE)
         self._stop()

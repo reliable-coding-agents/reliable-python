@@ -302,22 +302,26 @@ def main() -> int:
 
 
 def _decide(hook_input: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
-    state = _state_path(hook_input)
-    seen = _load_seen(state)
-    fingerprints = _fingerprints(findings)
-    # Every finding presented now, whether it blocks or not, counts as reported.
-    _save_seen(state, seen | set(fingerprints))
     if hook_input.get("stop_hook_active"):
+        # A systemMessage reaches the user, not the model, so nothing shown
+        # here counts as reported: a finding new on this stop blocks later.
         return {
             "systemMessage": (
                 "Reliable-code findings remain after one continuation; "
                 "allowing the turn to stop to avoid a hook loop.\n" + _reason(findings)
             )
         }
-    fresh = [item for item, mark in zip(findings, fingerprints) if mark not in seen]
-    fresh += findings[len(fingerprints):]
+    state = _state_path(hook_input)
+    seen = _load_seen(state)
+    fingerprints = _fingerprints(findings)
+    unseen = [(item, mark) for item, mark in zip(findings, fingerprints) if mark not in seen]
+    fresh = [item for item, _ in unseen] + findings[len(fingerprints):]
     if not fresh:
         return {}
+    # Only the findings listed in the block reason count as reported; the
+    # ones summarized as "... more" block again on a later turn.
+    listed = {mark for _, mark in unseen[:MAX_REPORTED_FINDINGS]}
+    _save_seen(state, seen | listed)
     return {"decision": "block", "reason": _reason(fresh, len(findings) - len(fresh))}
 
 
