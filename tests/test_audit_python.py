@@ -250,9 +250,11 @@ def new():
     eval("1")
 """
         findings = AUDITOR.analyze_source(source, pathlib.Path("/tmp/example.py"))
+        # The filter resolves finding paths, so the key must be resolved too:
+        # on Windows "/tmp/example.py" resolves to a drive-qualified path.
         filtered = AUDITOR.filter_changed_findings(
             findings,
-            {pathlib.Path("/tmp/example.py"): ((6, 7),)},
+            {pathlib.Path("/tmp/example.py").resolve(): ((6, 7),)},
         )
         self.assertIn("POT08", {item.code for item in filtered})
         self.assertNotIn("POT02", {item.code for item in filtered})
@@ -267,7 +269,7 @@ def new():
         )
         infrastructure = AUDITOR.filter_changed_findings(
             [io_error],
-            {pathlib.Path("/tmp/example.py"): ()},
+            {pathlib.Path("/tmp/example.py").resolve(): ()},
         )
         self.assertEqual(infrastructure, [io_error])
 
