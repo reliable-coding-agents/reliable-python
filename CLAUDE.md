@@ -58,7 +58,7 @@ Use `/reload-plugins` after changing a directly loaded development plugin.
 
 ## Architecture
 
-Three layers, each with a different failure mode to respect.
+Five layers, each with a different failure mode to respect.
 
 **1. Session injection (`hooks/session_start.py`).** Reads
 `skills/using-power-of-ten/SKILL.md` verbatim and emits it as
@@ -104,6 +104,23 @@ blocking findings remain. `SOLID*` findings are advisory and filtered from
 this decision. The hook allows the second stop unconditionally when
 `stop_hook_active` is set — without that the hook would loop forever. Like the
 other hook, it fails open on infrastructure errors.
+
+**5. Launchers (`hooks/run-hook.sh`, `hooks/run-hook.ps1`).** Hosts start
+hooks through a shell, and a bare `python3` is not portable: on Windows it is
+usually the Microsoft Store placeholder (exit 9009), which made every turn show
+a failed hook. `hooks.json` therefore names a launcher, never an interpreter:
+`command` runs `run-hook.sh` under `sh` (Claude Code everywhere, including Git
+Bash on Windows; Codex on macOS/Linux), and `commandWindows` runs
+`run-hook.ps1` (Codex on Windows; Claude Code ignores the field). Both probe
+the same candidates in the same order and must stay in step — `test_hook_launcher.py`
+runs the real `hooks.json` strings under each host's launch style against a
+sealed `PATH` of fake interpreters. Constraints:
+
+- `run-hook.sh` uses shell builtins only and must stay LF (`.gitattributes`).
+- `run-hook.ps1` must run on Windows PowerShell 5.1 (no `&&`, `||`, `?:`) and
+  copies stdin/stdout as raw bytes; never pipe the payload through PowerShell.
+- A new hook script must be added to both launchers' allowlists.
+- Hooks read stdin as UTF-8 bytes (`sys.stdin.buffer`), never via the locale.
 
 ## Rule code namespaces
 
