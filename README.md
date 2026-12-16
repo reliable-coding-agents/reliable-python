@@ -53,7 +53,9 @@ hooks when prompted. In Codex, inspect them with `/hooks`.
 Python 3.10+. That covers Windows, where `python3` is usually the Microsoft
 Store placeholder. If none works, the session starts with one notice and the
 hooks stay inactive instead of failing on every turn. On Windows, Claude Code
-runs hooks under Git Bash; Codex runs them through Windows PowerShell.
+runs hooks under Git Bash (install Git for Windows; without it Claude Code falls
+back to PowerShell, where these hooks cannot start), and Codex runs them through
+Windows PowerShell.
 
 ## What it looks like
 
