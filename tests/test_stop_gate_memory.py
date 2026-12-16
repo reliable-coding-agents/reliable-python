@@ -155,6 +155,16 @@ class StopGateMemoryTests(unittest.TestCase):
         self.assertNotIn("eval", stored)
         self.assertNotIn("sample.py", stored)
 
+    def test_rerun_hint_names_the_interpreter_that_ran_the_gate(self) -> None:
+        # "python3" is the Store placeholder on Windows, so a literal hint
+        # would send the agent to a command that cannot run.
+        self._write(UNSAFE_LINE)
+        hint = self._stop()["reason"].splitlines()[-1]
+        self.assertEqual(
+            hint,
+            f'Run: "{sys.executable}" "{ROOT / "skills" / "review-code-quality" / "scripts" / "audit_python.py"}" --git-diff',
+        )
+
     def test_fixing_then_clean_turn_stays_silent(self) -> None:
         self._write(UNSAFE_LINE)
         self._stop()

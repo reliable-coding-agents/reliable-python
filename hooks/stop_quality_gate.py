@@ -256,7 +256,7 @@ def _reason(findings: list[dict[str, Any]], already_reported: int = 0) -> str:
             f"({already_reported} finding(s) already reported earlier in this "
             "session are not repeated.)"
         )
-    lines.append(f"Run: python3 {AUDITOR} --git-diff")
+    lines.append(f'Run: "{sys.executable}" "{AUDITOR}" --git-diff')
     return "\n".join(lines)
 
 
