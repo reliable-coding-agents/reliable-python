@@ -150,6 +150,8 @@ The same `skills/` and `hooks/` directories are loaded by both hosts.
 5. Its dependency-free AST checker audits changed Python lines.
 6. A `Stop` hook asks the agent for one more pass when the checker reports a
    changed-scope finding. It then allows a second stop to prevent a hook loop.
+   Each finding blocks once per session: an unchanged, still-uncommitted
+   finding does not block every later turn, while a new or edited one does.
 
 Both hooks start through `hooks/run-hook.sh` (or `hooks/run-hook.ps1` for Codex
 on Windows), which locates a working interpreter before running the Python hook.
