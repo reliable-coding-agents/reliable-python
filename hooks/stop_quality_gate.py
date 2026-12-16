@@ -29,9 +29,12 @@ ADVISORY_CODE_PREFIXES = ("SOLID",)
 
 # quality: ignore[POT05] - module checks JSON, enum, process, timeout, and payload boundaries
 def _read_input() -> dict[str, Any]:
+    # Hosts send UTF-8. sys.stdin would decode with the locale code page on
+    # Windows and garble a non-ASCII cwd, so decode the raw bytes explicitly.
+    raw_stdin = sys.stdin.buffer
     try:
-        value = json.load(sys.stdin)
-    except (json.JSONDecodeError, OSError):
+        value = json.loads(raw_stdin.read().decode("utf-8-sig"))
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
         return {}
     return value if isinstance(value, dict) else {}
 
