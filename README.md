@@ -47,6 +47,16 @@ codex plugin add reliable-python@reliable-coding-agents
 Start a new session after installing, then review and trust the plugin's command
 hooks when prompted. In Codex, inspect them with `/hooks`.
 
+**Requirements.** The hooks need Python 3.10 or newer, but not on `PATH` as
+`python3`. A launcher probes `RELIABLE_PYTHON_INTERPRETER`, `python3`, `python`,
+`py -3`, and finally `uv python find`, and uses the first that really is
+Python 3.10+. That covers Windows, where `python3` is usually the Microsoft
+Store placeholder. If none works, the session starts with one notice and the
+hooks stay inactive instead of failing on every turn. On Windows, Claude Code
+runs hooks under Git Bash (install Git for Windows; without it Claude Code falls
+back to PowerShell, where these hooks cannot start), and Codex runs them through
+Windows PowerShell.
+
 ## What it looks like
 
 Your agent writes a polling loop. It looks fine:
@@ -142,6 +152,11 @@ The same `skills/` and `hooks/` directories are loaded by both hosts.
 5. Its dependency-free AST checker audits changed Python lines.
 6. A `Stop` hook asks the agent for one more pass when the checker reports a
    changed-scope finding. It then allows a second stop to prevent a hook loop.
+   Each finding blocks once per session: an unchanged, still-uncommitted
+   finding does not block every later turn, while a new or edited one does.
+
+Both hooks start through `hooks/run-hook.sh` (or `hooks/run-hook.ps1` for Codex
+on Windows), which locates a working interpreter before running the Python hook.
 
 Only changed lines are reported, so adopting the plugin mid-project does not
 bury you in findings about code you did not touch.
@@ -272,6 +287,7 @@ python3 skills/review-code-quality/scripts/audit_python.py src tests
 | `--docstring-style` | `numpy`, `google`, `rest`, `any` | resolved | Expected convention; `any` disables `DOC02` |
 | `RELIABLE_PYTHON_GATE` | `all`, `errors`, `off` | `all` | Which severities block the completion gate |
 | `RELIABLE_PYTHON_DOCSTYLE` | as `--docstring-style` | resolved | Convention the gate expects |
+| `RELIABLE_PYTHON_INTERPRETER` | path to a Python 3.10+ executable | discovered | Interpreter the hooks run with; skipped if it fails the version probe |
 
 Set the environment variables before launching the host. `RELIABLE_PYTHON_GATE=off`
 disables the completion gate while keeping skills and session guidance active.
@@ -341,6 +357,8 @@ compliant code.
   plugin.json               # Codex manifest
 hooks/
   hooks.json                # shared SessionStart and Stop hooks
+  run-hook.sh               # interpreter discovery for sh / Git Bash
+  run-hook.ps1              # interpreter discovery for Codex on Windows
   session_start.py
   stop_quality_gate.py
 skills/
@@ -353,6 +371,7 @@ skills/
   review-code-quality/      # audit workflow and static checker
 tests/
   test_audit_python.py
+  test_hook_launcher.py     # runs hooks.json commands as each host does
 ```
 
 Claude Code can load the checkout directly:
