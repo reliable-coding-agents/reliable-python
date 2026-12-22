@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: bounded-loops
 description: Use when writing any Python loop — while True, retry logic, polling, queue draining, convergence loops, or iteration over a stream, generator, or paginated API.
 ---

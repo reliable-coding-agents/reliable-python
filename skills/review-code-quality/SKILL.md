@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: review-code-quality
 description: Use when auditing Python source, diffs, pull requests, or refactors for reliability, maintainability, SOLID, explicit program structure, or type-contract risks.
 ---

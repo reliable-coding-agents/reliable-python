@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: writing-docstrings
 description: Use when writing or changing any public Python module, class, or function — documents the NumPy docstring convention this project defaults to, and when Google or reST style is the correct choice instead.
 ---

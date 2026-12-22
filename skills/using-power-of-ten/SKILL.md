@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: using-power-of-ten
 description: Apply NASA/JPL's Power of Ten rules and the Refactoring.Guru code-smell catalog while writing, changing, reviewing, or refactoring Python. Use for any Python implementation task in a project that has adopted strict reliability or maintainability guardrails.
 ---
