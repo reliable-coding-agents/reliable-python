@@ -58,6 +58,9 @@ Use `/reload-plugins` after changing a directly loaded development plugin.
 
 ## Architecture
 
+Skills require explicit invocation in both hosts. The launchers run the
+SessionStart and Stop scripts only with `RELIABLE_PYTHON_MODE=auto`.
+
 Five layers, each with a different failure mode to respect.
 
 **1. Session injection (`hooks/session_start.py`).** Reads
@@ -65,7 +68,7 @@ Five layers, each with a different failure mode to respect.
 `hookSpecificOutput.additionalContext`, so the policy is in context whether or
 not the agent chooses to read a skill. It enforces `MAX_ENTRY_SKILL_BYTES =
 8_192` on that file. **Adding prose to the entry skill spends a budget charged
-to every session** — put detail in a focused skill and link to it. Current size
+to every auto-mode session** — put detail in a focused skill and link to it. Current size
 is about 4.5 KB. This hook fails open: on any error it prints to stderr and
 exits 0.
 
@@ -75,7 +78,7 @@ deliberate: the auditor owns the precedence rules, so guidance and enforcement
 cannot disagree. **If you add another configurable setting, resolve it in the
 auditor and read it back the same way** rather than parsing configuration twice.
 
-**2. Skills (`skills/*/SKILL.md`).** `using-power-of-ten` is the always-injected
+**2. Skills (`skills/*/SKILL.md`).** `using-power-of-ten` is the auto-mode
 entry policy; the focused skills are loaded on demand and can be as long as
 they need to be. Each also carries `agents/openai.yaml`, which is how Codex
 renders it — a new skill needs both files. `applying-solid-principles` owns

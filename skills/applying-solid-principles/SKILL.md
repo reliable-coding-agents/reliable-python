@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: applying-solid-principles
 description: Use when designing or reviewing Python class hierarchies, protocols, interfaces, service boundaries, or dependency direction for SOLID-related maintainability risks.
 ---
