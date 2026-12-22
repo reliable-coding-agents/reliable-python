@@ -9,7 +9,7 @@
     {
       "name": "reliable-python",
       "description": "Guide and audit Python changes with Power of Ten, code smells, SOLID, and explicit Python practices",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "source": "./",
       "author": {
         "name": "Jiho Han",

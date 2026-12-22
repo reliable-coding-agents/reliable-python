@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: writing-maintainable-python
 description: Use when writing or reviewing Python entry points, import-time execution, public type annotations, oversized or multi-purpose functions, or loop-versus-comprehension readability.
 ---

@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 name: limiting-nesting
 description: Use when writing or reviewing any Python function that nests blocks — if inside for inside try, guard pyramids, arrow-shaped code. Keeps block depth at four levels or fewer by extracting units and returning early.
 ---

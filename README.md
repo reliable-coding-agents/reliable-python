@@ -1,7 +1,7 @@
 # Reliable Python
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.4.0-informational.svg)](.claude-plugin/plugin.json)
+[![Version](https://img.shields.io/badge/version-0.5.0-informational.svg)](.claude-plugin/plugin.json)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](skills/review-code-quality/scripts/audit_python.py)
 
@@ -44,8 +44,35 @@ codex plugin marketplace add reliable-coding-agents/marketplace
 codex plugin add reliable-python@reliable-coding-agents
 ```
 
-Start a new session after installing, then review and trust the plugin's command
-hooks when prompted. In Codex, inspect them with `/hooks`.
+### Choose how to run checks
+
+Manual mode is the default, including after an upgrade. In Codex, request
+`$reliable-python:review-code-quality`. In Claude Code, use
+`/reliable-python:review-code-quality`. These commands run a review on demand.
+
+To load the policy at session start and audit changes at the end of each turn,
+set `RELIABLE_PYTHON_MODE=auto` before starting the host. For example, in PowerShell
+
+```powershell
+$env:RELIABLE_PYTHON_MODE = "auto"
+codex
+```
+
+In a POSIX shell, run `RELIABLE_PYTHON_MODE=auto codex`. Enable and trust both plugin
+hooks in the host. Only the exact value `auto` opts in. Unset the variable
+or set it to `manual` and start a new session to return to manual use.
+The existing `RELIABLE_PYTHON_GATE` setting controls the Stop threshold in auto mode.
+Individual skills remain explicit in both modes.
+
+**Requirements.** The hooks need Python 3.10 or newer, but not on `PATH` as
+`python3`. A launcher probes `RELIABLE_PYTHON_INTERPRETER`, `python3`, `python`,
+`py -3`, and finally `uv python find`, and uses the first that really is
+Python 3.10+. That covers Windows, where `python3` is usually the Microsoft
+Store placeholder. If none works, the session starts with one notice and the
+hooks stay inactive instead of failing on every turn. On Windows, Claude Code
+runs hooks under Git Bash (install Git for Windows; without it Claude Code falls
+back to PowerShell, where these hooks cannot start), and Codex runs them through
+Windows PowerShell.
 
 ## What it looks like
 
@@ -59,7 +86,7 @@ def wait_for_job(api, job_id):
         time.sleep(5)
 ```
 
-Before the turn ends, the completion gate audits the changed lines:
+In auto mode, before the turn ends, the completion gate audits the changed lines:
 
 ```text
 demo.py:6: warning DOC01: public function wait_for_job has no docstring
@@ -132,6 +159,8 @@ instead of silent and infinite.
 
 The same `skills/` and `hooks/` directories are loaded by both hosts.
 
+In auto mode the following steps apply.
+
 1. A `SessionStart` hook injects the compact reliable-Python policy at startup,
    resume, clear, and compaction — so the rules are in context whether or not
    the agent chooses to read a skill.
@@ -142,6 +171,11 @@ The same `skills/` and `hooks/` directories are loaded by both hosts.
 5. Its dependency-free AST checker audits changed Python lines.
 6. A `Stop` hook asks the agent for one more pass when the checker reports a
    changed-scope finding. It then allows a second stop to prevent a hook loop.
+   Each finding blocks once per session: an unchanged, still-uncommitted
+   finding does not block every later turn, while a new or edited one does.
+
+Both hooks start through `hooks/run-hook.sh` (or `hooks/run-hook.ps1` for Codex
+on Windows), which locates a working interpreter before running the Python hook.
 
 Only changed lines are reported, so adopting the plugin mid-project does not
 bury you in findings about code you did not touch.
@@ -152,7 +186,7 @@ bury you in findings about code you did not touch.
 
 | Skill | Loaded | Purpose |
 |---|---|---|
-| **using-power-of-ten** | Every session | Entry policy: the ten rules, the smell catalog, and the workflow that ties them together |
+| **using-power-of-ten** | On demand or at auto startup | Entry policy: the ten rules, the smell catalog, and the workflow that ties them together |
 | **bounded-loops** | On demand | Rule 2 in depth — retries, polling, pagination, convergence, stream consumption |
 | **limiting-nesting** | On demand | Rule 1 in depth — keeping block depth at four levels or fewer |
 | **writing-docstrings** | On demand | NumPy-default documentation convention, with Google and reST as alternates |
@@ -160,7 +194,7 @@ bury you in findings about code you did not touch.
 | **applying-solid-principles** | On demand | Evidence-based Python review of all five SOLID principles |
 | **review-code-quality** | On demand | Structured audit workflow and the bundled static checker |
 
-The entry skill is injected into every session, so it is kept under a hard
+Auto mode injects the entry skill at startup, so it is kept under a hard
 8 KB ceiling. Detail lives in the on-demand skills and in
 `skills/using-power-of-ten/references/`.
 
@@ -272,9 +306,10 @@ python3 skills/review-code-quality/scripts/audit_python.py src tests
 | `--docstring-style` | `numpy`, `google`, `rest`, `any` | resolved | Expected convention; `any` disables `DOC02` |
 | `RELIABLE_PYTHON_GATE` | `all`, `errors`, `off` | `all` | Which severities block the completion gate |
 | `RELIABLE_PYTHON_DOCSTYLE` | as `--docstring-style` | resolved | Convention the gate expects |
+| `RELIABLE_PYTHON_INTERPRETER` | path to a Python 3.10+ executable | discovered | Interpreter the hooks run with; skipped if it fails the version probe |
 
 Set the environment variables before launching the host. `RELIABLE_PYTHON_GATE=off`
-disables the completion gate while keeping skills and session guidance active.
+in auto mode disables the completion gate while keeping skills and session guidance active.
 `SOLID*` findings remain advisory at every gate level.
 
 ### Choosing a docstring convention
@@ -341,6 +376,8 @@ compliant code.
   plugin.json               # Codex manifest
 hooks/
   hooks.json                # shared SessionStart and Stop hooks
+  run-hook.sh               # interpreter discovery for sh / Git Bash
+  run-hook.ps1              # interpreter discovery for Codex on Windows
   session_start.py
   stop_quality_gate.py
 skills/
@@ -353,6 +390,7 @@ skills/
   review-code-quality/      # audit workflow and static checker
 tests/
   test_audit_python.py
+  test_hook_launcher.py     # runs hooks.json commands as each host does
 ```
 
 Claude Code can load the checkout directly:
